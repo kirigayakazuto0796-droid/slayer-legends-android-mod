@@ -25,9 +25,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Download APK from Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,9 +50,16 @@ jobs:
         shell: bash
         run: |
           set -eu
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ] && [ -n "${ANDROID_HOME:-}" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools (sdkmanager) were not found on the GitHub runner." >&2
+            exit 1
+          fi
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "build-tools;35.0.0"
+          "$SDKMANAGER" --install "build-tools;35.0.0"
           BT="${ANDROID_HOME}/build-tools/35.0.0"
           APK="input/SO-2.0.0-20057.apk"
           REPORT="output/INSTALLABILITY-REPORT.txt"
