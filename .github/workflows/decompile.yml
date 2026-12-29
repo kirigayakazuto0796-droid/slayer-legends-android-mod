@@ -1,4 +1,3 @@
-
 name: Decompile Slayer Legend APK
 
 on:
@@ -34,32 +33,90 @@ jobs:
 
       - name: Verify APK
         run: |
-          ls -lh input/
-          test -s input/SO-2.0.0-20057.apk
-          sha256sum input/SO-2.0.0-20057.apk
+          APK="input/SO-2.0.0-20057.apk"
+          test -s "$APK"
+          echo "APK size:"
+          ls -lh "$APK"
+          echo "APK SHA-256:"
+          sha256sum "$APK"
+          echo "APK file listing (first 80 entries):"
+          unzip -Z1 "$APK" | head -80 || true
 
       - name: Download APKTool
         run: |
-          wget -O apktool.jar \
+          wget -q -O apktool.jar \
             https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
+          test -s apktool.jar
+          java -jar apktool.jar --version
 
-      - name: Decompile APK
+      - name: Decompile with automatic fallback
+        shell: bash
         run: |
+          set -u
+          APK="input/SO-2.0.0-20057.apk"
           mkdir -p output
-          java -Xmx5g -jar apktool.jar d \
-            -f \
-            -o output/slayer-legends \
-            input/SO-2.0.0-20057.apk
+          echo "Attempt 1: full APKTool decode (resources + Smali)"
+          set +e
+          java -Xmx4g -jar apktool.jar d -f -o output/slayer-legends "$APK" \
+            2>&1 | tee output/apktool-full.log
+          FULL_STATUS=${PIPESTATUS[0]}
+          set -e
 
-      - name: Package Decompiled Files
+          if [ "$FULL_STATUS" -eq 0 ]; then
+            echo "Full decode succeeded." | tee output/DECODE-STATUS.txt
+          else
+            echo "Full decode failed (exit $FULL_STATUS). Retrying without Smali."
+            rm -rf output/slayer-legends
+            set +e
+            java -Xmx4g -jar apktool.jar d -f -s -o output/slayer-legends "$APK" \
+              2>&1 | tee output/apktool-resources-only.log
+            RESOURCE_STATUS=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$RESOURCE_STATUS" -eq 0 ]; then
+              echo "Resource-only decode succeeded; Smali disassembly was skipped because the APK contains a DEX structure APKTool could not parse." | tee output/DECODE-STATUS.txt
+            else
+              echo "APKTool full and resource-only decoding both failed. Preserving raw APK metadata and DEX files." | tee output/DECODE-STATUS.txt
+              mkdir -p output/raw-dex
+              unzip -Z1 "$APK" | grep -Ei '(^|/)(classes([0-9]+)?\.dex|[^/]+\.dex)$' > output/dex-file-list.txt || true
+              while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                target="output/raw-dex/$entry"
+                mkdir -p "$(dirname "$target")"
+                unzip -p "$APK" "$entry" > "$target" || true
+              done < output/dex-file-list.txt
+              unzip -p "$APK" AndroidManifest.xml > output/AndroidManifest.bin 2>/dev/null || true
+            fi
+          fi
+
+          {
+            echo "APK: SO-2.0.0-20057.apk"
+            echo "SHA-256:"
+            sha256sum "$APK"
+            echo
+            echo "DEX entries:"
+            unzip -Z1 "$APK" | grep -Ei '(^|/)(classes([0-9]+)?\.dex|[^/]+\.dex)$' || true
+            echo
+            echo "APKTool version:"
+            java -jar apktool.jar --version
+          } > output/ANALYSIS-INFO.txt
+
+          echo "Output summary:"
+          du -sh output/* 2>/dev/null || true
+
+      - name: Package analysis results
+        if: always()
         run: |
+          test -d output
           cd output
-          zip -qr slayer-legends-decompiled.zip slayer-legends
+          zip -qr ../slayer-legends-analysis.zip .
 
-      - name: Upload Decompiled Files
+      - name: Upload analysis artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: slayer-legends-decompiled
-          path: output/slayer-legends-decompiled.zip
+          name: slayer-legends-analysis
+          path: slayer-legends-analysis.zip
+          if-no-files-found: error
           compression-level: 0
           retention-days: 7
