@@ -142,10 +142,82 @@ jobs:
             2>&1 | tee output/il2cpp-dump/il2cppdumper.log
           DUMP_STATUS=${PIPESTATUS[1]}
           if [ "$DUMP_STATUS" -eq 0 ] && [ -s output/il2cpp-dump/dump.cs ]; then
-            echo "IL2CPP metadata dump succeeded." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            if grep -qE 'ERROR:|Some errors' output/il2cpp-dump/il2cppdumper.log || [ ! -s output/il2cpp-dump/DummyDll/Assembly-CSharp.dll ]; then
+              echo "PARTIAL: dump.cs was generated, but Il2CppDumper reported internal errors or did not generate Assembly-CSharp.dll. See il2cppdumper.log." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            else
+              echo "SUCCESS: dump.cs and dummy assemblies generated without reported internal errors." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            fi
           else
-            echo "IL2CPP dumper did not produce dump.cs (exit $DUMP_STATUS). See il2cppdumper.log." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            echo "FAILED: Il2CppDumper did not produce dump.cs (exit $DUMP_STATUS). See il2cppdumper.log." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
           fi
+
+      - name: Build gameplay class index
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          src = Path("output/il2cpp-dump/dump.cs")
+          out = Path("output/il2cpp-dump/GAMEPLAY-INDEX.md")
+          if not src.is_file():
+              out.write_text("# Gameplay index\n\nNo dump.cs was generated.\n")
+              raise SystemExit(0)
+
+          lines = src.read_text(encoding="utf-8", errors="replace").splitlines()
+          decl = re.compile(r'^\s*(?:(?:public|private|internal|protected|static|abstract|sealed|partial|new)\s+)*(?:class|struct|enum|interface)\s+([A-Za-z_][\w`.]*)')
+          wanted = re.compile(r'character|player|enemy|boss|skill|damage|battle|stat|attack|monster|hp|combat', re.I)
+          member = re.compile(r'\b(?:get_|set_)?[A-Za-z_][\w<>.,\[\]? ]*\([^;]*\)\s*\{\s*\}$')
+          records = []
+          i = 0
+          while i < len(lines):
+              m = decl.match(lines[i])
+              if not m or not wanted.search(m.group(1)) or m.group(1).startswith("Xls_"):
+                  i += 1
+                  continue
+              name = m.group(1)
+              start = i
+              brace = i
+              while brace < len(lines) and "{" not in lines[brace]:
+                  brace += 1
+              depth = 0
+              j = brace
+              while j < len(lines):
+                  depth += lines[j].count("{") - lines[j].count("}")
+                  if j > brace and depth <= 0:
+                      break
+                  j += 1
+              block = lines[start:min(j + 1, len(lines))]
+              fields = [x.strip() for x in block if ";" in x and "// 0x" in x and re.search(r'hp|damage|dmg|attack|skill|stat|level|power|def|crit|speed|boss|wave|health', x, re.I)]
+              methods = []
+              for k, line in enumerate(block):
+                  if "// RVA:" in line and k + 1 < len(block):
+                      sig = block[k + 1].strip()
+                      if re.search(r'hp|damage|dmg|attack|skill|stat|level|power|def|crit|speed|boss|wave|health', sig, re.I):
+                          methods.append((line.strip(), sig))
+              if fields or methods:
+                  records.append((name, lines[start].strip(), fields[:18], methods[:35]))
+              i = j + 1
+
+          with out.open("w", encoding="utf-8") as f:
+              f.write("# Gameplay class index\n\n")
+              f.write("Generated from Il2CppDumper dump.cs. This is a symbol/signature index, not method-body decompilation.\n\n")
+              f.write(f"Matching classes: **{len(records)}**\n\n")
+              for name, header, fields, methods in records:
+                  f.write(f"## {name}\n\n`{header}`\n\n")
+                  if fields:
+                      f.write("**Relevant fields**\n")
+                      for x in fields:
+                          f.write(f"- `{x}`\n")
+                      f.write("\n")
+                  if methods:
+                      f.write("**Relevant methods and RVAs**\n")
+                      for rva, sig in methods:
+                          f.write(f"- `{rva}` — `{sig}`\n")
+                      f.write("\n")
+          print(f"Wrote {out} with {len(records)} matching classes")
+          PY
 
       - name: Package analysis results
         if: always()
