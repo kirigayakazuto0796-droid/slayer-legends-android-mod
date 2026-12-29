@@ -292,7 +292,7 @@ jobs:
 
           with report.open("w", encoding="utf-8") as out:
               out.write("# Native gameplay function disassembly\n\n")
-              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 1024 instructions or the first return; this is native code, not a reconstructed C# method body.\n\n")
+              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 4096 instructions or the first return; this is native code, not a reconstructed C# method body.\n\n")
               if not found:
                   out.write("No selected methods with usable RVA entries were found.\n")
               for cls, name, sig, rva, offset in found:
@@ -302,9 +302,9 @@ jobs:
                       out.write("- Mapping: no file-backed ELF segment contains this address.\n\n")
                       continue
                   out.write(f"- File offset: 0x{offset:X}\n\n")
-                  code = data[offset:offset + 1024 * 4]
+                  code = data[offset:offset + 4096 * 4]
                   insns = []
-                  for ins in md.disasm(code, rva, count=1024):
+                  for ins in md.disasm(code, rva, count=4096):
                       insns.append(ins)
                       if ins.mnemonic == 'ret':
                           break
