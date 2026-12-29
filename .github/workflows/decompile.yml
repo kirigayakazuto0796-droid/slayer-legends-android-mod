@@ -318,6 +318,54 @@ jobs:
           print(f"Wrote {report}; matched {len(found)} function entries")
           PY
 
+      - name: Build native call graph and instruction summary
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path("output/il2cpp-dump/NATIVE-DISASSEMBLY.md")
+          out = Path("output/il2cpp-dump/NATIVE-CALLGRAPH.md")
+          if not p.is_file():
+              out.write_text("# Native call graph\n\nNo disassembly report available.\n")
+              raise SystemExit(0)
+          text = p.read_text(encoding="utf-8", errors="replace")
+          sections = re.split(r"(?m)^## ", text)[1:]
+          methods = {}
+          for sec in sections:
+              head = sec.splitlines()[0].strip()
+              m = re.search(r"RVA/VA: 0x([0-9A-Fa-f]+)", sec)
+              if not m: continue
+              start = int(m.group(1), 16)
+              ins = []
+              for line in sec.splitlines():
+                  x = re.match(r"^([0-9A-Fa-f]{16}):\s+(\w+)\s*(.*)$", line)
+                  if x: ins.append((int(x.group(1),16), x.group(2), x.group(3)))
+              methods[start] = (head, ins)
+          by_start = {a:n for a,(n,_) in methods.items()}
+          with out.open("w", encoding="utf-8") as w:
+              w.write("# Native call graph and instruction summary\n\n")
+              w.write("Generated from static ARM64 listings. Direct BL targets are matched only when they equal a listed method start; indirect calls and unresolved helpers remain unknown.\n\n")
+              w.write(f"Disassembled methods indexed: **{len(methods)}**\n\n")
+              for start,(name,ins) in sorted(methods.items()):
+                  calls = [(a,int(re.search(r"#0x([0-9a-fA-F]+)",op).group(1),16)) for a,mn,op in ins if mn=="bl" and re.search(r"#0x([0-9a-fA-F]+)",op)]
+                  matched = [(a,t,by_start[t]) for a,t in calls if t in by_start]
+                  counts = {}
+                  for _,mn,_ in ins: counts[mn] = counts.get(mn,0)+1
+                  arith = sum(v for k,v in counts.items() if k.startswith(("fadd","fsub","fmul","fdiv","add","sub","mul","sdiv","udiv","fcvt")))
+                  branches = sum(v for k,v in counts.items() if k.startswith(("b.","cb","tb")))
+                  w.write(f"## {name} (0x{start:X})\n\n")
+                  w.write(f"- Instructions: {len(ins)}; direct BL calls: {len(calls)}; indirect BLR calls: {counts.get('blr',0)}; conditional branches: {branches}; arithmetic/conversion instructions: {arith}.\n")
+                  if matched:
+                      w.write("- Calls to other listed methods:\n")
+                      for a,t,n in matched: w.write(f"  - 0x{a:X} -> {n} (0x{t:X})\n")
+                  else:
+                      w.write("- No direct calls to another listed method start were identified.\n")
+                  w.write("\n")
+          print(f"Wrote {out}; indexed {len(methods)} methods")
+          PY
+
       - name: Package analysis results
         if: always()
         run: |
