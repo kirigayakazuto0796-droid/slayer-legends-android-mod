@@ -243,7 +243,11 @@ jobs:
               "ThemeDungeon_NormalEnemyAddDmg_Cal", "HighHpEnemyAddDmg_Cal",
               "LowHpDmg_Cal", "DmgStackEvent", "BossAddSkillDmg_Cal",
               "Karma_StageBossAddDmg_Cal", "BlackOrb_BossAddDmg_Cal",
-              "ThemeDungeon_BossAddDmg_Cal", "Beast_BossAddDmg_Cal"
+              "ThemeDungeon_BossAddDmg_Cal", "Beast_BossAddDmg_Cal",
+              "SaveStats", "ValidateCurrency", "RequestSeasonSkillRerunBuyItem",
+              "LevelUpRequest", "StatLevelUp", "Stat_LevelCheck",
+              "AutoReset_Diamond", "CheckValue", "CheckCurrency", "PostLog",
+              "LoadUserInfo"
           }
           if not dump.is_file() or not lib.is_file():
               report.write_text("# Native disassembly\n\nMissing dump.cs or libil2cpp.so.\n")
