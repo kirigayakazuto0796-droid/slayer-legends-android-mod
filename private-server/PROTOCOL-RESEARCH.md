@@ -46,3 +46,42 @@ No API endpoint names or payload formats are guessed in this project. The generi
 5. Implement local profile storage only after the game's data format and save semantics are understood.
 
 Do not bypass TLS pinning, account authentication, purchase verification, anti-cheat, or server-side reward/currency validation. Do not impersonate the official service. Any replacement backend should be limited to local test data and functions that can be implemented without defeating those controls.
+
+
+## Additional startup and persistence findings (latest audit)
+
+The corrected focused audit produced a narrower set of candidate classes. The following signatures are visible in the generated symbol reports; they are still declarations, not method-body or runtime-trace evidence.
+
+### Authentication and startup
+
+- `FirebaseManager.SignInGuest(Action<FirebaseTaskState>)`
+- `FirebaseManager.SignInGoogle(Action<FirebaseTaskState>)`
+- `FirebaseManager.SetToken(Action<FirebaseTaskState>)`
+- `FirebaseManager.SetTokenAsync()`
+- `FirebaseManager.CheckAndFixDependenciesAsync()`
+- `AlarmManager.NetworkCheck_Coroutine()`
+- `AlarmManager.RealtimeNetworkReconnect()`
+
+This indicates that Firebase authentication/token setup and realtime-network reconnect logic exist in the client. It does not establish that every game mode requires a live connection, or that a local-only login mode is supported.
+
+### Profile loading and save paths
+
+- `DatabaseManager.IsUserInfoLoaded`
+- `DatabaseManager.SavePossible`
+- `UserInfoLoad.Load(UserInfo, Action<bool>)`
+- `UserInfoLoad.LoadUserInfo(Action<UserInfo>, UserInfo)`
+- `UserInfoLoadCurrency.LoadGold(DatabaseManager, UserInfo)`
+- `SettingManager.Button_SaveAlldata()`
+- `SettingManager.SaveGuard()`
+- `AlarmManager.Alarm_SaveError_ON()`
+- `AlarmManager.Button_SaveError_Reconnect()`
+- `AlarmManager.Button_SaveError_Exit()`
+
+The DatabaseManager symbol inventory also contains many player progression fields (for example stage, level, class, equipment selections, and skill progression). Their presence shows a substantial in-memory player-data model; it does not establish that these values are independently saved to disk or can be trusted without server validation.
+
+### Engineering interpretation
+
+1. The next useful investigation is to establish the call order between Firebase setup, title/loading scene, user-info retrieval, and DatabaseManager population using authorized runtime logs or complete method-level evidence.
+2. Save-related symbols should be mapped separately from server-authoritative currency, reward, purchase, and anti-cheat paths.
+3. Do not implement a fake Firebase identity flow or fabricate server responses. Use a documented vendor test environment or an explicitly supported local/offline mode.
+4. The current generic backend remains a local JSON profile store for development/testing; it is not a game-compatible server.
