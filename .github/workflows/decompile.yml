@@ -107,6 +107,45 @@ jobs:
           echo "Output summary:"
           du -sh output/* 2>/dev/null || true
 
+      - name: Dump Unity IL2CPP metadata
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p output/il2cpp-dump
+          LIB="output/slayer-legends/lib/arm64-v8a/libil2cpp.so"
+          META="output/slayer-legends/assets/bin/Data/Managed/Metadata/global-metadata.dat"
+          if [ ! -s "$LIB" ] || [ ! -s "$META" ]; then
+            echo "IL2CPP inputs not found in APKTool output." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            exit 0
+          fi
+
+          echo "Metadata version (little-endian):"
+          od -An -tu4 -j4 -N4 "$META" | tee output/il2cpp-dump/metadata-version.txt
+
+          git clone --depth 1 --branch v108.0 https://github.com/c01ns/Il2CppDumper.git /tmp/Il2CppDumper
+          if [ "$?" -ne 0 ]; then
+            echo "Could not clone metadata-v39-compatible Il2CppDumper source." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            exit 0
+          fi
+
+          dotnet publish /tmp/Il2CppDumper/Il2CppDumper/Il2CppDumper.csproj \
+            -c Release -f net8.0 -o /tmp/il2cppdumper-publish
+          if [ "$?" -ne 0 ]; then
+            echo "Il2CppDumper build failed." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+            exit 0
+          fi
+
+          printf '0\n' | dotnet /tmp/il2cppdumper-publish/Il2CppDumper.dll \
+            "$LIB" "$META" "$GITHUB_WORKSPACE/output/il2cpp-dump" \
+            2>&1 | tee output/il2cpp-dump/il2cppdumper.log
+          DUMP_STATUS=${PIPESTATUS[1]}
+          if [ "$DUMP_STATUS" -eq 0 ] && [ -s output/il2cpp-dump/dump.cs ]; then
+            echo "IL2CPP metadata dump succeeded." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+          else
+            echo "IL2CPP dumper did not produce dump.cs (exit $DUMP_STATUS). See il2cppdumper.log." | tee output/il2cpp-dump/IL2CPP-STATUS.txt
+          fi
+
       - name: Package analysis results
         if: always()
         run: |
