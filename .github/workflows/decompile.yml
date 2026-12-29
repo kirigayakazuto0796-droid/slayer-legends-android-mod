@@ -247,7 +247,8 @@ jobs:
               "SaveStats", "ValidateCurrency", "RequestSeasonSkillRerunBuyItem",
               "LevelUpRequest", "StatLevelUp", "Stat_LevelCheck",
               "AutoReset_Diamond", "CheckValue", "CheckCurrency", "PostLog",
-              "LoadUserInfo"
+              "LoadUserInfo", "SetCurrency", "OnLoadFromServer",
+              "ValidateNow", "ProcessTimeGold"
           }
           if not dump.is_file() or not lib.is_file():
               report.write_text("# Native disassembly\n\nMissing dump.cs or libil2cpp.so.\n")
@@ -288,7 +289,7 @@ jobs:
               if not name_match:
                   continue
               name = name_match.group(1)
-              if name not in targets:
+              if name not in targets and not (name == "Load" and current_class in {"CurrencyData", "UserInfoLoad"}):
                   continue
               rva = int(rva_match.group(1), 16)
               mapped = next((off + rva - begin for begin, finish, off in loads if begin <= rva < finish), None)
