@@ -366,6 +366,12 @@ jobs:
           print(f"Wrote {out}; indexed {len(methods)} methods")
           PY
 
+      - name: Build native data-flow clues
+        if: always()
+        shell: bash
+        run: |
+          python3 scripts/analyze_native.py
+
       - name: Package analysis results
         if: always()
         run: |
