@@ -1,0 +1,65 @@
+
+name: Decompile Slayer Legend APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download APK from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p input
+          gh release download 1.0 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "SO-2.0.0-20057.apk" \
+            --dir input
+
+      - name: Verify APK
+        run: |
+          ls -lh input/
+          test -s input/SO-2.0.0-20057.apk
+          sha256sum input/SO-2.0.0-20057.apk
+
+      - name: Download APKTool
+        run: |
+          wget -O apktool.jar \
+            https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
+
+      - name: Decompile APK
+        run: |
+          mkdir -p output
+          java -Xmx5g -jar apktool.jar d \
+            -f \
+            -o output/slayer-legends \
+            input/SO-2.0.0-20057.apk
+
+      - name: Package Decompiled Files
+        run: |
+          cd output
+          zip -qr slayer-legends-decompiled.zip slayer-legends
+
+      - name: Upload Decompiled Files
+        uses: actions/upload-artifact@v4
+        with:
+          name: slayer-legends-decompiled
+          path: output/slayer-legends-decompiled.zip
+          compression-level: 0
+          retention-days: 7
