@@ -1,0 +1,9 @@
+input/
+output/
+apktool.jar
+__pycache__/
+*.py[cod]
+.gradle/
+build/
+local.properties
+android-app/app/src/main/assets/

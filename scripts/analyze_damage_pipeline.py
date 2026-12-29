@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 root = Path("output/il2cpp-dump")
+root.mkdir(parents=True, exist_ok=True)
 src = root / "NATIVE-DISASSEMBLY.md"
 out = root / "DAMAGE-PIPELINE.md"
 if not src.is_file():

@@ -5,6 +5,7 @@ from pathlib import Path
 
 src = Path("output/il2cpp-dump/NATIVE-DISASSEMBLY.md")
 out = Path("output/il2cpp-dump/INDIRECT-CALLS.md")
+out.parent.mkdir(parents=True, exist_ok=True)
 if not src.is_file():
     out.write_text("# Indirect call sites\n\nNo native disassembly available.\n", encoding="utf-8")
     raise SystemExit(0)

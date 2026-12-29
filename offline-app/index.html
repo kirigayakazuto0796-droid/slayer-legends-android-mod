@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="data:,">
+  <title>Local Profile Store</title>
+  <style>
+    :root { font: 16px system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 760px; margin: 0 auto; padding: 1rem; }
+    h1 { font-size: 1.5rem; }
+    label { display: block; margin: 1rem 0 .35rem; font-weight: 600; }
+    input, textarea, select, button { box-sizing: border-box; width: 100%; padding: .7rem; font: inherit; }
+    textarea { min-height: 18rem; font-family: ui-monospace, monospace; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: .7rem; }
+    .note { opacity: .8; font-size: .9rem; }
+    #status { min-height: 1.5em; overflow-wrap: anywhere; }
+    @media (max-width: 480px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Local Profile Store</h1>
+  <p class="note">Offline JSON profile tool. Data stays in this browser on this device. It does not connect to or replace the game server.</p>
+
+  <label for="profile-id">Profile ID</label>
+  <input id="profile-id" maxlength="64" pattern="[A-Za-z0-9_-]+" value="demo" autocomplete="off">
+
+  <div class="row">
+    <button id="load">Load profile</button>
+    <button id="save">Save profile</button>
+  </div>
+
+  <label for="profile-data">Profile JSON object</label>
+  <textarea id="profile-data" spellcheck="false">{}</textarea>
+
+  <div class="row">
+    <button id="import-profile">Import JSON file</button>
+    <button id="export-profile">Export JSON file</button>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+  </div>
+
+  <label for="snapshots">Snapshots</label>
+  <select id="snapshots"></select>
+  <div class="row">
+    <button id="create-snapshot">Create snapshot</button>
+    <button id="restore-snapshot">Restore selected snapshot</button>
+  </div>
+  <p><button id="delete-profile">Delete profile and its snapshots</button></p>
+
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <script>
+    const STORAGE_KEY = "slayer-offline-profiles-v1";
+    const profileIdInput = document.querySelector("#profile-id");
+    const profileData = document.querySelector("#profile-data");
+    const snapshots = document.querySelector("#snapshots");
+    const status = document.querySelector("#status");
+
+    function show(message, isError = false) {
+      status.textContent = message;
+      status.setAttribute("aria-live", isError ? "assertive" : "polite");
+    }
+
+    function profileId() {
+      const id = profileIdInput.value.trim();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+        throw new Error("Use a profile ID containing only letters, numbers, _ or -.");
+      }
+      return id;
+    }
+
+    function isObject(value) {
+      return value !== null && typeof value === "object" && !Array.isArray(value);
+    }
+
+    function readProfiles() {
+      try {
+        const saved = window.OfflineBridge && typeof window.OfflineBridge.getProfiles === "function"
+          ? window.OfflineBridge.getProfiles()
+          : localStorage.getItem(STORAGE_KEY);
+        if (saved === null) return Object.create(null);
+        const parsed = JSON.parse(saved);
+        if (!isObject(parsed)) throw new Error("Stored profile data is invalid.");
+        return Object.assign(Object.create(null), parsed);
+      } catch (error) {
+        if (error instanceof SyntaxError) throw new Error("Stored profile data is unreadable.");
+        throw error;
+      }
+    }
+
+    function writeProfiles(profiles) {
+      try {
+        const serialized = JSON.stringify(profiles);
+        if (window.OfflineBridge && typeof window.OfflineBridge.setProfiles === "function") {
+          if (!window.OfflineBridge.setProfiles(serialized)) {
+            throw new Error("Android could not save profile data to local storage.");
+          }
+        } else {
+          localStorage.setItem(STORAGE_KEY, serialized);
+        }
+      } catch {
+        throw new Error("Could not save locally. Browser storage may be unavailable or full.");
+      }
+    }
+
+    function currentProfile() {
+      const profile = JSON.parse(profileData.value);
+      if (!isObject(profile)) throw new Error("Profile data must be a JSON object.");
+      return profile;
+    }
+
+    function refreshSnapshots(record) {
+      snapshots.replaceChildren();
+      for (const item of (record && Array.isArray(record.snapshots) ? record.snapshots : [])) {
+        if (!isObject(item) || typeof item.name !== "string") continue;
+        const option = document.createElement("option");
+        option.value = item.name;
+        option.textContent = item.name;
+        snapshots.append(option);
+      }
+    }
+
+    document.querySelector("#load").addEventListener("click", async () => {
+      try {
+        const record = readProfiles()[profileId()];
+        if (!record || !isObject(record.profile)) throw new Error("Profile not found on this device.");
+        profileData.value = JSON.stringify(record.profile, null, 2);
+        refreshSnapshots(record);
+        show("Profile loaded.");
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+
+    document.querySelector("#save").addEventListener("click", async () => {
+      try {
+        const id = profileId();
+        const profiles = readProfiles();
+        const previous = profiles[id];
+        profiles[id] = {
+          profile: currentProfile(),
+          updated_at: new Date().toISOString(),
+          snapshots: previous && Array.isArray(previous.snapshots) ? previous.snapshots : []
+        };
+        writeProfiles(profiles);
+        refreshSnapshots(profiles[id]);
+        show("Profile saved.");
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+
+    document.querySelector("#import-profile").addEventListener("click", () => {
+      document.querySelector("#import-file").click();
+    });
+
+    document.querySelector("#import-file").addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        const imported = JSON.parse(await file.text());
+        if (!isObject(imported)) throw new Error("Imported data must be a JSON object.");
+        profileData.value = JSON.stringify(imported, null, 2);
+        show("File loaded. Press Save profile to store it on this device.");
+      } catch (error) {
+        show(error.message, true);
+      } finally {
+        event.target.value = "";
+      }
+    });
+
+    document.querySelector("#export-profile").addEventListener("click", () => {
+      try {
+        const id = profileId();
+        const content = JSON.stringify(currentProfile(), null, 2);
+        if (window.OfflineBridge && typeof window.OfflineBridge.saveJson === "function") {
+          window.OfflineBridge.saveJson(id, content);
+          show("Choose a local location for the JSON backup.");
+          return;
+        }
+        const file = new Blob([content], { type: "application/json" });
+        const url = URL.createObjectURL(file);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${id}.json`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        show("Profile exported to a local JSON file.");
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+
+    document.querySelector("#create-snapshot").addEventListener("click", async () => {
+      try {
+        const id = profileId();
+        const profiles = readProfiles();
+        const record = profiles[id];
+        if (!record) throw new Error("Save the profile before creating a snapshot.");
+        const name = `${new Date().toISOString().replace(/[-:.]/g, "")}.json`;
+        record.snapshots = Array.isArray(record.snapshots) ? record.snapshots : [];
+        record.snapshots.push({
+          name,
+          created_at: new Date().toISOString(),
+          profile: JSON.parse(JSON.stringify(record.profile))
+        });
+        writeProfiles(profiles);
+        refreshSnapshots(record);
+        snapshots.value = name;
+        show("Snapshot created.");
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+
+    document.querySelector("#restore-snapshot").addEventListener("click", async () => {
+      const name = snapshots.value;
+      if (!name || !window.confirm(`Restore snapshot ${name}? Current profile data will be replaced.`)) return;
+      try {
+        const id = profileId();
+        const profiles = readProfiles();
+        const record = profiles[id];
+        const snapshot = record && Array.isArray(record.snapshots)
+          ? record.snapshots.find((item) => isObject(item) && item.name === name)
+          : null;
+        if (!snapshot || !isObject(snapshot.profile)) throw new Error("Snapshot not found.");
+        record.profile = JSON.parse(JSON.stringify(snapshot.profile));
+        record.updated_at = new Date().toISOString();
+        writeProfiles(profiles);
+        profileData.value = JSON.stringify(record.profile, null, 2);
+        show("Snapshot restored.");
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+
+    document.querySelector("#delete-profile").addEventListener("click", () => {
+      try {
+        const id = profileId();
+        const profiles = readProfiles();
+        if (!profiles[id]) throw new Error("Profile not found on this device.");
+        if (!window.confirm(`Delete profile ${id} and all its snapshots?`)) return;
+        delete profiles[id];
+        writeProfiles(profiles);
+        profileData.value = "{}";
+        refreshSnapshots(null);
+        show("Profile and snapshots deleted.");
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+
+    try {
+      if (!(window.OfflineBridge && typeof window.OfflineBridge.getProfiles === "function")) {
+        const probe = `${STORAGE_KEY}-probe`;
+        localStorage.setItem(probe, "ok");
+        localStorage.removeItem(probe);
+      }
+      show("Offline mode. Profiles are stored only in this browser on this device.");
+    } catch {
+      show("Browser storage is unavailable. Open this file in a standard browser and allow local storage.", true);
+    }
+  </script>
+</body>
+</html>
