@@ -246,7 +246,7 @@ jobs:
               raise SystemExit(0)
 
           data = lib.read_bytes()
-          if data[:4] != b"\\x7fELF" or data[4] != 2 or data[5] != 1:
+          if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
               report.write_text("# Native disassembly\n\nUnsupported ELF format (expected ELF64 little-endian).\n")
               raise SystemExit(0)
 
@@ -267,46 +267,46 @@ jobs:
           found = []
           current_class = "Unknown"
           for i, line in enumerate(lines[:-1]):
-              decl = re.search(r"\\b(?:class|struct)\\s+([A-Za-z_][\\w`]*)", line)
+              decl = re.search(r"\b(?:class|struct)\s+([A-Za-z_][\w]*)", line)
               if decl:
                   current_class = decl.group(1)
               if "// RVA:" not in line:
                   continue
-              rva_match = re.search(r"RVA:\\s*(0x[0-9A-Fa-f]+)", line)
+              rva_match = re.search(r"RVA:\s*(0x[0-9A-Fa-f]+)", line)
               if not rva_match:
                   continue
               sig = lines[i + 1].strip()
-              name_match = re.search(r"\\b([A-Za-z_][\\w]*)\\s*\\(", sig)
+              name_match = re.search(r"\b([A-Za-z_][\w]*)\s*\(", sig)
               if not name_match:
                   continue
               name = name_match.group(1)
               if name not in targets:
                   continue
               rva = int(rva_match.group(1), 16)
-              mapped = next(((off + rva - start) for start, end, off in loads if start <= rva < end), None)
+              mapped = next((off + rva - begin for begin, finish, off in loads if begin <= rva < finish), None)
               found.append((current_class, name, sig, rva, mapped))
 
           with report.open("w", encoding="utf-8") as out:
-              out.write("# Native gameplay function disassembly\\n\\n")
-              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 48 instructions; this is not a reconstructed C# method body.\\n\\n")
+              out.write("# Native gameplay function disassembly\n\n")
+              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 48 instructions; this is not a reconstructed C# method body.\n\n")
               if not found:
-                  out.write("No selected methods with usable RVA entries were found.\\n")
+                  out.write("No selected methods with usable RVA entries were found.\n")
               for cls, name, sig, rva, offset in found:
-                  out.write(f"## {cls}.{name}\\n\\n")
-                  out.write(f"- Signature: `{sig}`\\n- RVA/VA: `0x{rva:X}`\\n")
+                  out.write(f"## {cls}.{name}\n\n")
+                  out.write(f"- Signature: **{sig}**\n- RVA/VA: 0x{rva:X}\n")
                   if offset is None or offset + 4 > len(data):
-                      out.write("- Mapping: no file-backed ELF segment contains this address.\\n\\n")
+                      out.write("- Mapping: no file-backed ELF segment contains this address.\n\n")
                       continue
-                  out.write(f"- File offset: `0x{offset:X}`\\n\\n")
+                  out.write(f"- File offset: 0x{offset:X}\n\n")
                   code = data[offset:offset + 48 * 4]
                   insns = list(md.disasm(code, rva, count=48))
                   if not insns:
-                      out.write("No instructions decoded at this address.\\n\\n")
+                      out.write("No instructions decoded at this address.\n\n")
                       continue
-                  out.write("```asm\\n")
+                  out.write("Instructions:\n")
                   for ins in insns:
-                      out.write(f"{ins.address:016X}: {ins.mnemonic:<9} {ins.op_str}\\n")
-                  out.write("```\\n\\n")
+                      out.write(f"{ins.address:016X}: {ins.mnemonic:<9} {ins.op_str}\n")
+                  out.write("\n")
           print(f"Wrote {report}; matched {len(found)} function entries")
           PY
 
