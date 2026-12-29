@@ -248,7 +248,12 @@ jobs:
               "LevelUpRequest", "StatLevelUp", "Stat_LevelCheck",
               "AutoReset_Diamond", "CheckValue", "CheckCurrency", "PostLog",
               "LoadUserInfo", "SetCurrency", "OnLoadFromServer",
-              "ValidateNow", "ProcessTimeGold"
+              "ValidateNow", "ProcessTimeGold", "Validate",
+              "ValidateNextFrame", "CheckSoulGems", "ReportGoldInvariant",
+              "ReportThemeDungeonShopCountOverScreen", "SetLoadedKillCount",
+              "LoadGold", "LoadDungeons", "LoadAdventures",
+              "LoadEquipmentState", "LoadWeapons", "LoadAccessories",
+              "LoadSlayerClasses", "LoadArtifacts", "UseFirst"
           }
           if not dump.is_file() or not lib.is_file():
               report.write_text("# Native disassembly\n\nMissing dump.cs or libil2cpp.so.\n")
