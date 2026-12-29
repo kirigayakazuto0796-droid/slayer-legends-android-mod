@@ -288,7 +288,7 @@ jobs:
 
           with report.open("w", encoding="utf-8") as out:
               out.write("# Native gameplay function disassembly\n\n")
-              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 48 instructions; this is not a reconstructed C# method body.\n\n")
+              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 256 instructions or the first return; this is native code, not a reconstructed C# method body.\n\n")
               if not found:
                   out.write("No selected methods with usable RVA entries were found.\n")
               for cls, name, sig, rva, offset in found:
@@ -298,8 +298,12 @@ jobs:
                       out.write("- Mapping: no file-backed ELF segment contains this address.\n\n")
                       continue
                   out.write(f"- File offset: 0x{offset:X}\n\n")
-                  code = data[offset:offset + 48 * 4]
-                  insns = list(md.disasm(code, rva, count=48))
+                  code = data[offset:offset + 256 * 4]
+                  insns = []
+                  for ins in md.disasm(code, rva, count=256):
+                      insns.append(ins)
+                      if ins.mnemonic == 'ret':
+                          break
                   if not insns:
                       out.write("No instructions decoded at this address.\n\n")
                       continue
@@ -325,4 +329,19 @@ jobs:
           path: slayer-legends-analysis.zip
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - name: Upload focused text reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slayer-legends-reports
+          path: |
+            output/il2cpp-dump/NATIVE-DISASSEMBLY.md
+            output/il2cpp-dump/GAMEPLAY-INDEX.md
+            output/il2cpp-dump/IL2CPP-STATUS.txt
+            output/il2cpp-dump/metadata-version.txt
+            output/il2cpp-dump/il2cppdumper.log
+          if-no-files-found: warn
+          compression-level: 6
           retention-days: 7
