@@ -46,6 +46,33 @@ jobs:
           echo "APK file listing (first 80 entries):"
           unzip -Z1 "$APK" | head -80 || true
 
+      - name: Verify Android installability metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "build-tools;35.0.0"
+          BT="${ANDROID_HOME}/build-tools/35.0.0"
+          APK="input/SO-2.0.0-20057.apk"
+          REPORT="output/INSTALLABILITY-REPORT.txt"
+          mkdir -p output
+          {
+            echo "Slayer Legend APK installability inspection"
+            echo "APK: $APK"
+            echo "SHA-256:"
+            sha256sum "$APK"
+            echo
+            echo "Package / SDK / ABI metadata:"
+            "$BT/aapt" dump badging "$APK"
+            echo
+            echo "APK signature verification:"
+            "$BT/apksigner" verify --verbose --print-certs "$APK"
+            echo
+            echo "ZIP alignment:"
+            "$BT/zipalign" -c -v 4 "$APK"
+          } 2>&1 | tee "$REPORT"
+
       - name: Download APKTool
         run: |
           wget -q -O apktool.jar \
@@ -445,6 +472,7 @@ jobs:
             output/il2cpp-dump/GAMEPLAY-INDEX.md
             output/il2cpp-dump/IL2CPP-STATUS.txt
             output/il2cpp-dump/metadata-version.txt
+            output/INSTALLABILITY-REPORT.txt
             output/il2cpp-dump/il2cppdumper.log
           if-no-files-found: warn
           compression-level: 6
