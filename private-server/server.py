@@ -27,7 +27,7 @@ def migrate_envelope(value: dict) -> dict:
     if "schema_version" not in value:
         return {"schema_version": SCHEMA_VERSION, "updated_at": utc_now(), "profile": value}
     version = value.get("schema_version")
-    if version == SCHEMA_VERSION and isinstance(value.get("profile"), dict):
+    if type(version) is int and version == SCHEMA_VERSION and isinstance(value.get("profile"), dict):
         return value
     raise ValueError(f"Unsupported profile schema version: {version}")
 
@@ -132,7 +132,9 @@ def make_handler(data_dir: Path):
                 try:
                     profile_id = match.group(1)
                     target = self.profile_path(profile_id)
-                    self.read_json()  # explicit confirmation payload; snapshot data is read from disk
+                    confirmation = self.read_json()
+                    if confirmation.get("confirm") is not True:
+                        return self.send_json(400, {"error": "confirmation_required"})
                 except ValueError as exc:
                     return self.send_json(400, {"error": str(exc)})
                 with lock:
@@ -156,7 +158,9 @@ def make_handler(data_dir: Path):
                 target = self.profile_path(profile_id)
                 snapshot = data_dir / "snapshots" / profile_id / snapshot_name
                 try:
-                    self.read_json()  # explicit confirmation payload
+                    confirmation = self.read_json()
+                    if confirmation.get("confirm") is not True:
+                        return self.send_json(400, {"error": "confirmation_required"})
                 except ValueError as exc:
                     return self.send_json(400, {"error": str(exc)})
                 with lock:
