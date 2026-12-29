@@ -406,6 +406,12 @@ jobs:
         run: |
           python3 scripts/analyze_offline_readiness.py
 
+      - name: Test private backend scaffold
+        if: always()
+        shell: bash
+        run: |
+          python3 -m unittest discover -s private-server -p "test_*.py" -v
+
       - name: Package analysis results
         if: always()
         run: |
