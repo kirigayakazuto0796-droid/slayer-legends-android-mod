@@ -1,4 +1,5 @@
 name: Decompile Slayer Legend APK
+# Run IL2CPP extraction on every main branch update
 
 on:
   workflow_dispatch:
