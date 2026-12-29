@@ -1,0 +1,5 @@
+# Local private-server data must never be committed.
+data/
+__pycache__/
+*.py[cod]
+*.json.tmp
