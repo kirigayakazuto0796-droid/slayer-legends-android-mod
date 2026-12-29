@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find focused network and local-profile symbols for an offline-readiness review."""
+"""Build a narrow index of game startup, auth, profile and save symbols."""
 import re
 from pathlib import Path
 
@@ -17,17 +17,18 @@ decl = re.compile(
 )
 network = re.compile(
     r"UnityWebRequest|HttpClient|WebRequest|WebSocket|Socket|"
-    r"Firebase|SignInGuest|SignInGoogle|SetToken|"
-    r"APIValidator|NetworkCheck|RealtimeNetwork|"
-    r"\b(login|authentication|auth|session|heartbeat|timeout|retry)\b", re.I
+    r"FirebaseAuth|FirebaseUser|FirebaseApp|SignInGuest|SignInGoogle|SetToken|"
+    r"APIValidator|NetworkCheck|RealtimeNetwork|Disconnected_RealtimeNetwork|"
+    r"CheckRewardResult|CheckValue\(|PostLog\(|"
+    r"\b(login|authentication|heartbeat|retry)\b", re.I
 )
-persistence = re.compile(
-    r"LoadUserInfo|UserInfoLoad|UserInfo|DatabaseManager|"
-    r"LoadGold|OnLoadFromServer|GoldLedgerValidator|"
-    r"SaveData|LoadData|SaveUser|LoadUser|"
-    r"PlayerPrefs|persistentDataPath|localStorage|"
-    r"Serialize|Deserialize|Snapshot|Profile|"
-    r"Save\w*\(|Load\w*\(", re.I
+profile = re.compile(
+    r"DatabaseManager|\bUserInfo\b|UserInfoLoad|LoadUserInfo|"
+    r"IsUserInfoLoaded|SaveAllData|SavePossible|SaveGuard|AutoSave|"
+    r"PlayerPrefs|persistentDataPath|File\.Write|File\.Read|"
+    r"JsonUtility|SerializeTo|Deserialize|"
+    r"GoldLedgerValidator|OnLoadFromServer|DropAmountValidator|"
+    r"CurrencyData|LoadGold\(", re.I
 )
 
 lines = src.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -36,10 +37,10 @@ def finish(rec):
     if rec is None:
         return
     net = [x for x in rec["members"] if network.search(x)]
-    local = [x for x in rec["members"] if persistence.search(x)]
-    if net or local:
+    data = [x for x in rec["members"] if profile.search(x)]
+    if net or data:
         rec["network"] = net
-        rec["persistence"] = local
+        rec["profile"] = data
         records.append(rec)
 
 for line in lines:
@@ -52,32 +53,32 @@ for line in lines:
         current = {"name": m.group(1), "namespace": namespace,
                    "header": line.strip(), "members": []}
         continue
-    if current and (network.search(line) or persistence.search(line)):
+    if current and (network.search(line) or profile.search(line)):
         current["members"].append(line.strip())
 finish(current)
 
 with out.open("w", encoding="utf-8") as f:
     f.write("# Offline readiness audit\n\n")
     f.write(
-        "Focused static symbol inventory only. This does not prove runtime call order "
-        "or that server-dependent features can operate offline. Do not disable "
-        "authentication, purchase checks, anti-cheat, or server-authoritative validation.\n\n"
+        "Narrow static symbol index for authentication/network and profile/save paths. "
+        "Signatures are not method-body evidence and do not prove runtime call order. "
+        "Do not disable authentication, purchase checks, anti-cheat, or server-authoritative validation.\n\n"
     )
     f.write(f"- Relevant classes: **{len(records)}**\n")
-    f.write(f"- Classes with network/auth clues: **{sum(bool(r['network']) for r in records)}**\n")
-    f.write(f"- Classes with profile/persistence clues: **{sum(bool(r['persistence']) for r in records)}**\n")
-    f.write("- Generic Awake/Start methods are intentionally excluded because they match thousands of unrelated Unity classes.\n")
-    f.write("- Offline support requires runtime confirmation with networking unavailable and a valid local save.\n\n")
+    f.write(f"- Classes with auth/network symbols: **{sum(bool(r['network']) for r in records)}**\n")
+    f.write(f"- Classes with profile/save symbols: **{sum(bool(r['profile']) for r in records)}**\n")
+    f.write("- Generic Unity lifecycle methods, serialized fields, and generic Load/Save names are excluded.\n")
+    f.write("- Runtime confirmation still requires a backed-up legitimate profile and non-sensitive device logs.\n\n")
     for rec in records:
         f.write(f"## {rec['namespace']}.{rec['name']}\n\n{rec['header']}\n\n")
         if rec["network"]:
-            f.write("**Network/auth clues**\n")
-            for x in rec["network"][:40]:
+            f.write("**Network/auth symbols**\n")
+            for x in rec["network"][:50]:
                 f.write(f"- {x[:400]}\n")
             f.write("\n")
-        if rec["persistence"]:
-            f.write("**Profile/persistence clues**\n")
-            for x in rec["persistence"][:40]:
+        if rec["profile"]:
+            f.write("**Profile/save symbols**\n")
+            for x in rec["profile"][:50]:
                 f.write(f"- {x[:400]}\n")
             f.write("\n")
 print(f"Wrote {out}; relevant classes: {len(records)}")
