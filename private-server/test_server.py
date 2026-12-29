@@ -90,10 +90,21 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(err.exception.code, 400)
 
     def test_reject_oversized_body(self):
-        payload = b" " + (b"x" * MAX_BODY)
-        with self.assertRaises(HTTPError) as err:
-            self.request_raw("/api/v1/profiles/large", payload)
-        self.assertEqual(err.exception.code, 400)
+        # Send only the oversized Content-Length header. Sending a full 1 MiB+
+        # body races the server's early rejection and can cause BrokenPipeError.
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port)
+        try:
+            conn.request(
+                "PUT", "/api/v1/profiles/large", body=None,
+                headers={"Content-Length": str(MAX_BODY + 1),
+                         "Content-Type": "application/json"},
+            )
+            response = conn.getresponse()
+            self.assertEqual(response.status, 400)
+            response.read()
+        finally:
+            conn.close()
 
     def test_snapshot_list_and_restore(self):
         self.request_json("/api/v1/profiles/snap_1", "PUT", {"progress": {"stage": 7}})
