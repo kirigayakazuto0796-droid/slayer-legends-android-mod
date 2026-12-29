@@ -219,6 +219,97 @@ jobs:
           print(f"Wrote {out} with {len(records)} matching classes")
           PY
 
+      - name: Disassemble selected gameplay functions
+        if: always()
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check capstone
+          python3 - <<'PY'
+          import re, struct
+          from pathlib import Path
+          from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+
+          root = Path("output/il2cpp-dump")
+          dump = root / "dump.cs"
+          lib = Path("output/slayer-legends/lib/arm64-v8a/libil2cpp.so")
+          report = root / "NATIVE-DISASSEMBLY.md"
+          targets = {
+              "CalculateSkillDmg", "CalculateSkillDmg_PresetBattle",
+              "Atk_Cal_PresetBattle", "Hp_Cal_PresetBattle",
+              "RefreshBattleStat", "GetDmg", "NormalMonsterDmg_Cal",
+              "BossMonsterDmg_Cal", "SpecialBossDmg_Cal",
+              "DmgResult", "DmgCheck", "NormalEnemyAddDmg_Cal",
+              "BossAddSkillDmg_Cal"
+          }
+          if not dump.is_file() or not lib.is_file():
+              report.write_text("# Native disassembly\n\nMissing dump.cs or libil2cpp.so.\n")
+              raise SystemExit(0)
+
+          data = lib.read_bytes()
+          if data[:4] != b"\\x7fELF" or data[4] != 2 or data[5] != 1:
+              report.write_text("# Native disassembly\n\nUnsupported ELF format (expected ELF64 little-endian).\n")
+              raise SystemExit(0)
+
+          phoff = struct.unpack_from("<Q", data, 32)[0]
+          phentsize, phnum = struct.unpack_from("<HH", data, 54)
+          loads = []
+          for n in range(phnum):
+              off = phoff + n * phentsize
+              p_type = struct.unpack_from("<I", data, off)[0]
+              if p_type != 1:
+                  continue
+              p_offset, p_vaddr, _, p_filesz, _, _ = struct.unpack_from("<QQQQQQ", data, off + 8)
+              loads.append((p_vaddr, p_vaddr + p_filesz, p_offset))
+
+          lines = dump.read_text(encoding="utf-8", errors="replace").splitlines()
+          md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+          md.detail = False
+          found = []
+          current_class = "Unknown"
+          for i, line in enumerate(lines[:-1]):
+              decl = re.search(r"\\b(?:class|struct)\\s+([A-Za-z_][\\w`]*)", line)
+              if decl:
+                  current_class = decl.group(1)
+              if "// RVA:" not in line:
+                  continue
+              rva_match = re.search(r"RVA:\\s*(0x[0-9A-Fa-f]+)", line)
+              if not rva_match:
+                  continue
+              sig = lines[i + 1].strip()
+              name_match = re.search(r"\\b([A-Za-z_][\\w]*)\\s*\\(", sig)
+              if not name_match:
+                  continue
+              name = name_match.group(1)
+              if name not in targets:
+                  continue
+              rva = int(rva_match.group(1), 16)
+              mapped = next(((off + rva - start) for start, end, off in loads if start <= rva < end), None)
+              found.append((current_class, name, sig, rva, mapped))
+
+          with report.open("w", encoding="utf-8") as out:
+              out.write("# Native gameplay function disassembly\\n\\n")
+              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 48 instructions; this is not a reconstructed C# method body.\\n\\n")
+              if not found:
+                  out.write("No selected methods with usable RVA entries were found.\\n")
+              for cls, name, sig, rva, offset in found:
+                  out.write(f"## {cls}.{name}\\n\\n")
+                  out.write(f"- Signature: `{sig}`\\n- RVA/VA: `0x{rva:X}`\\n")
+                  if offset is None or offset + 4 > len(data):
+                      out.write("- Mapping: no file-backed ELF segment contains this address.\\n\\n")
+                      continue
+                  out.write(f"- File offset: `0x{offset:X}`\\n\\n")
+                  code = data[offset:offset + 48 * 4]
+                  insns = list(md.disasm(code, rva, count=48))
+                  if not insns:
+                      out.write("No instructions decoded at this address.\\n\\n")
+                      continue
+                  out.write("```asm\\n")
+                  for ins in insns:
+                      out.write(f"{ins.address:016X}: {ins.mnemonic:<9} {ins.op_str}\\n")
+                  out.write("```\\n\\n")
+          print(f"Wrote {report}; matched {len(found)} function entries")
+          PY
+
       - name: Package analysis results
         if: always()
         run: |
