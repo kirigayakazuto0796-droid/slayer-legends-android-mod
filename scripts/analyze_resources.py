@@ -28,9 +28,9 @@ for line in lines:
     if cm:
         if current:
             records.append(current)
-        current = {"name": cm.group(1), "namespace": namespace, "header": line.strip(), "members": []}
+        current = {"name": cm.group(1), "namespace": namespace, "header": line.strip(), "kind": ("enum" if re.search(r"\benum\b", line) else "type"), "members": []}
         continue
-    if current and (resource_terms.search(line) or rva_re.search(line)):
+    if current and (current["kind"] == "enum" or resource_terms.search(line) or rva_re.search(line)):
         current["members"].append(line.strip())
 if current:
     records.append(current)
@@ -54,6 +54,13 @@ with out.open("w", encoding="utf-8") as f:
     for rec, relevant, persist, server in selected:
         f.write(f"## {rec['namespace']}.{rec['name']}\n\n")
         f.write(f"`{rec['header']}`\n\n")
+        if rec["kind"] == "enum":
+            values = [x for x in relevant if re.search(r"=\s*-?\d+", x)]
+            if values:
+                f.write("**Enum values (resource identifiers)**\n")
+                for x in values:
+                    f.write(f"- `{x[:300]}`\n")
+                f.write("\n")
         if persist:
             f.write("**Persistence-related symbol clues**\n")
             for x in persist:
