@@ -238,8 +238,12 @@ jobs:
               "Atk_Cal_PresetBattle", "Hp_Cal_PresetBattle",
               "RefreshBattleStat", "GetDmg", "NormalMonsterDmg_Cal",
               "BossMonsterDmg_Cal", "SpecialBossDmg_Cal",
-              "DmgResult", "DmgCheck", "NormalEnemyAddDmg_Cal",
-              "BossAddSkillDmg_Cal"
+              "DmgResult", "DmgCheck", "NormalEnemyHpDecrease",
+              "NormalEnemyAddDmg_Cal", "BlackOrb_NormalEnemyAddDmg_Cal",
+              "ThemeDungeon_NormalEnemyAddDmg_Cal", "HighHpEnemyAddDmg_Cal",
+              "LowHpDmg_Cal", "DmgStackEvent", "BossAddSkillDmg_Cal",
+              "Karma_StageBossAddDmg_Cal", "BlackOrb_BossAddDmg_Cal",
+              "ThemeDungeon_BossAddDmg_Cal", "Beast_BossAddDmg_Cal"
           }
           if not dump.is_file() or not lib.is_file():
               report.write_text("# Native disassembly\n\nMissing dump.cs or libil2cpp.so.\n")
@@ -288,7 +292,7 @@ jobs:
 
           with report.open("w", encoding="utf-8") as out:
               out.write("# Native gameplay function disassembly\n\n")
-              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 256 instructions or the first return; this is native code, not a reconstructed C# method body.\n\n")
+              out.write("Static ARM64 disassembly from the APK's libil2cpp.so. Each listing is capped at 1024 instructions or the first return; this is native code, not a reconstructed C# method body.\n\n")
               if not found:
                   out.write("No selected methods with usable RVA entries were found.\n")
               for cls, name, sig, rva, offset in found:
@@ -298,9 +302,9 @@ jobs:
                       out.write("- Mapping: no file-backed ELF segment contains this address.\n\n")
                       continue
                   out.write(f"- File offset: 0x{offset:X}\n\n")
-                  code = data[offset:offset + 256 * 4]
+                  code = data[offset:offset + 1024 * 4]
                   insns = []
-                  for ins in md.disasm(code, rva, count=256):
+                  for ins in md.disasm(code, rva, count=1024):
                       insns.append(ins)
                       if ins.mnemonic == 'ret':
                           break
