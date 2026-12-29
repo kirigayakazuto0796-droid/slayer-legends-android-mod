@@ -14,10 +14,29 @@ from urllib.parse import unquote, urlsplit
 
 MAX_BODY = 1_048_576
 PROFILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+SNAPSHOT_NAME = re.compile(r"^[0-9]{8}T[0-9]{12}Z\.json$")
+SCHEMA_VERSION = 1
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def migrate_envelope(value: dict) -> dict:
+    """Normalize legacy plain-object profiles into the current storage envelope."""
+    if "schema_version" not in value:
+        return {"schema_version": SCHEMA_VERSION, "updated_at": utc_now(), "profile": value}
+    version = value.get("schema_version")
+    if version == SCHEMA_VERSION and isinstance(value.get("profile"), dict):
+        return value
+    raise ValueError(f"Unsupported profile schema version: {version}")
+
+
+def atomic_json_write(target: Path, value: dict):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_suffix(target.suffix + ".tmp")
+    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, target)
 
 
 def make_handler(data_dir: Path):
@@ -25,11 +44,7 @@ def make_handler(data_dir: Path):
     lock = threading.RLock()
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "SlayerPrivateBackend/0.1"
-
-        def log_message(self, fmt, *args):
-            # Avoid logging request bodies or profile contents.
-            super().log_message(fmt, *args)
+        server_version = "SlayerPrivateBackend/0.2"
 
         def send_json(self, status: int, payload: dict):
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -65,26 +80,35 @@ def make_handler(data_dir: Path):
             path = unquote(urlsplit(self.path).path)
             if path == "/healthz":
                 return self.send_json(200, {
-                    "ok": True,
-                    "service": "slayer-private-backend-scaffold",
-                    "api_version": 1,
-                    "game_protocol_implemented": False,
+                    "ok": True, "service": "slayer-private-backend-scaffold",
+                    "api_version": 1, "game_protocol_implemented": False,
                 })
             match = re.fullmatch(r"/api/v1/profiles/([A-Za-z0-9_-]{1,64})", path)
-            if not match:
-                return self.send_json(404, {"error": "not_found"})
-            try:
-                target = self.profile_path(match.group(1))
-            except ValueError as exc:
-                return self.send_json(400, {"error": str(exc)})
-            with lock:
-                if not target.exists():
-                    return self.send_json(404, {"error": "profile_not_found"})
+            if match:
                 try:
-                    profile = json.loads(target.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    return self.send_json(500, {"error": "profile_unreadable"})
-            return self.send_json(200, {"profile": profile})
+                    target = self.profile_path(match.group(1))
+                except ValueError as exc:
+                    return self.send_json(400, {"error": str(exc)})
+                with lock:
+                    if not target.exists():
+                        return self.send_json(404, {"error": "profile_not_found"})
+                    try:
+                        stored = json.loads(target.read_text(encoding="utf-8"))
+                        envelope = migrate_envelope(stored)
+                        if envelope != stored:
+                            atomic_json_write(target, envelope)
+                    except (OSError, json.JSONDecodeError, ValueError):
+                        return self.send_json(500, {"error": "profile_unreadable_or_unsupported_schema"})
+                return self.send_json(200, {"profile": envelope})
+
+            match = re.fullmatch(r"/api/v1/profiles/([A-Za-z0-9_-]{1,64})/snapshots", path)
+            if match:
+                profile_id = match.group(1)
+                directory = data_dir / "snapshots" / profile_id
+                with lock:
+                    items = sorted(p.name for p in directory.glob("*.json") if SNAPSHOT_NAME.fullmatch(p.name)) if directory.exists() else []
+                return self.send_json(200, {"snapshots": items})
+            return self.send_json(404, {"error": "not_found"})
 
         def do_PUT(self):
             path = unquote(urlsplit(self.path).path)
@@ -96,51 +120,73 @@ def make_handler(data_dir: Path):
                 profile = self.read_json()
             except ValueError as exc:
                 return self.send_json(400, {"error": str(exc)})
-            # Store an opaque local profile; do not synthesize game currency,
-            # purchases, rewards, authentication, or server-authoritative state.
-            envelope = {"schema_version": 1, "updated_at": utc_now(), "profile": profile}
+            envelope = {"schema_version": SCHEMA_VERSION, "updated_at": utc_now(), "profile": profile}
             with lock:
-                temp = target.with_suffix(".json.tmp")
-                temp.write_text(json.dumps(envelope, ensure_ascii=False, indent=2), encoding="utf-8")
-                os.replace(temp, target)
+                atomic_json_write(target, envelope)
             return self.send_json(200, {"ok": True, "updated_at": envelope["updated_at"]})
 
         def do_POST(self):
             path = unquote(urlsplit(self.path).path)
             match = re.fullmatch(r"/api/v1/profiles/([A-Za-z0-9_-]{1,64})/snapshots", path)
-            if not match:
-                return self.send_json(404, {"error": "not_found"})
-            try:
-                profile_id = match.group(1)
+            if match:
+                try:
+                    profile_id = match.group(1)
+                    target = self.profile_path(profile_id)
+                    self.read_json()  # explicit confirmation payload; snapshot data is read from disk
+                except ValueError as exc:
+                    return self.send_json(400, {"error": str(exc)})
+                with lock:
+                    if not target.exists():
+                        return self.send_json(404, {"error": "profile_not_found"})
+                    try:
+                        envelope = migrate_envelope(json.loads(target.read_text(encoding="utf-8")))
+                    except (OSError, json.JSONDecodeError, ValueError):
+                        return self.send_json(500, {"error": "profile_unreadable"})
+                    snapshots = data_dir / "snapshots" / profile_id
+                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                    snapshot = snapshots / f"{stamp}.json"
+                    atomic_json_write(snapshot, {"schema_version": SCHEMA_VERSION, "created_at": utc_now(), "profile": envelope})
+                return self.send_json(201, {"ok": True, "snapshot": snapshot.name})
+
+            match = re.fullmatch(r"/api/v1/profiles/([A-Za-z0-9_-]{1,64})/restore/([^/]+)", path)
+            if match:
+                profile_id, snapshot_name = match.groups()
+                if not SNAPSHOT_NAME.fullmatch(snapshot_name):
+                    return self.send_json(400, {"error": "invalid_snapshot_name"})
                 target = self.profile_path(profile_id)
-                payload = self.read_json()
-            except ValueError as exc:
-                return self.send_json(400, {"error": str(exc)})
-            snapshots = data_dir / "snapshots" / profile_id
-            snapshots.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-            snapshot = snapshots / f"{stamp}.json"
-            temp_snapshot = snapshot.with_suffix(".json.tmp")
-            temp_snapshot.write_text(json.dumps({"schema_version": 1, "created_at": utc_now(), "payload": payload},
-                                                ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(temp_snapshot, snapshot)
-            return self.send_json(201, {"ok": True, "snapshot": snapshot.name})
+                snapshot = data_dir / "snapshots" / profile_id / snapshot_name
+                try:
+                    self.read_json()  # explicit confirmation payload
+                except ValueError as exc:
+                    return self.send_json(400, {"error": str(exc)})
+                with lock:
+                    if not snapshot.is_file():
+                        return self.send_json(404, {"error": "snapshot_not_found"})
+                    try:
+                        saved = json.loads(snapshot.read_text(encoding="utf-8"))
+                        if saved.get("schema_version") != SCHEMA_VERSION:
+                            raise ValueError("Unsupported snapshot schema")
+                        envelope = migrate_envelope(saved["profile"])
+                    except (OSError, json.JSONDecodeError, KeyError, AttributeError, ValueError):
+                        return self.send_json(500, {"error": "snapshot_unreadable"})
+                    envelope = {**envelope, "updated_at": utc_now()}
+                    atomic_json_write(target, envelope)
+                return self.send_json(200, {"ok": True, "restored": snapshot_name})
+            return self.send_json(404, {"error": "not_found"})
 
     return Handler
 
 
 def main():
     parser = argparse.ArgumentParser(description="Local private backend scaffold")
-    parser.add_argument("--host", default="127.0.0.1",
-                        help="Bind address; keep 127.0.0.1 unless you deliberately configure LAN access")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=Path("private-server/data"))
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print("WARNING: non-loopback bind exposes this unauthenticated development scaffold to your network.")
-        print("Do not expose it to the public internet.")
+        print("WARNING: unauthenticated development scaffold; do not expose publicly.")
     server = ThreadingHTTPServer((args.host, args.port), make_handler(args.data))
     print(f"Local backend listening at http://{args.host}:{args.port}")
     print(f"Data directory: {args.data.resolve()}")
