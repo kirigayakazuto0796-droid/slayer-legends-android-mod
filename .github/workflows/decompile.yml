@@ -1,5 +1,5 @@
 name: Decompile Slayer Legend APK
-# Run IL2CPP extraction on every main branch update
+# Run IL2CPP extraction and ARM64 data-flow analysis on every main branch update
 
 on:
   workflow_dispatch:
