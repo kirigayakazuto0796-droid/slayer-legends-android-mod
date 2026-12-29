@@ -6,7 +6,9 @@ This repository contains static-analysis scripts and a standalone offline JSON p
 
 Open `offline-app/index.html` directly in a browser, or build/install the native Android wrapper under `android-app/`. Both versions need no server, login, or internet connection at runtime. Profiles and snapshots are local to the device. Use **Export JSON file** for a separate backup.
 
-The Android wrapper bundles the HTML app, has no `INTERNET` permission, and uses Android's local file picker for import/export. Build a debug APK with `gradle -p android-app assembleDebug`; alternatively run the **Build offline profile APK** workflow in GitHub Actions and download its `offline-profile-debug-apk` artifact. The APK is at `android-app/app/build/outputs/apk/debug/app-debug.apk`.
+The Android wrapper bundles the HTML app, has no `INTERNET` permission, and uses Android's local file picker for import/export. A verified debug APK is committed at [`dist/offline-profile.apk`](dist/offline-profile.apk). It can be downloaded on Android and installed by allowing the download source in Android settings.
+
+You can also build it locally with `gradle -p android-app assembleDebug`, or run the **Build offline profile APK** workflow in GitHub Actions and download its `offline-profile-debug-apk` artifact.
 
 The HTML version can also be copied onto Android and opened directly. Its local-storage persistence depends on browser handling of local files; the native APK uses app-local WebView storage instead.
 

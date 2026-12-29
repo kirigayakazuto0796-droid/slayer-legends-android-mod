@@ -16,6 +16,8 @@ Or run the **Build offline profile APK** GitHub Actions workflow and download it
 
 The Android build needs internet to download Gradle/Android build dependencies the first time. The installed app itself makes no internet requests and works offline.
 
+A verified build is included as `dist/offline-profile.apk` in the repository root. On Android, download or copy that APK to the phone, tap it, and allow installation from its source app if prompted.
+
 ## Tests
 
 Run the static app checks from the repository root:
