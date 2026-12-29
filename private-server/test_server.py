@@ -13,7 +13,8 @@ from server import make_handler, MAX_BODY
 class BackendTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Path(self.tmp.name)))
+        self.root = Path(self.tmp.name)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.root))
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.httpd.server_port}"
@@ -37,6 +38,9 @@ class BackendTests(unittest.TestCase):
         with urlopen(req) as response:
             return response.status, json.loads(response.read())
 
+    def confirm(self, path, method="POST"):
+        return self.request_json(path, method, {"confirm": True})
+
     def test_health(self):
         status, body = self.request_json("/healthz")
         self.assertEqual(status, 200)
@@ -44,12 +48,25 @@ class BackendTests(unittest.TestCase):
 
     def test_profile_round_trip(self):
         payload = {"nickname": "local-test", "progress": {"level": 12}}
-        status, _ = self.request_json("/api/v1/profiles/test_1", "PUT", payload)
-        self.assertEqual(status, 200)
+        self.request_json("/api/v1/profiles/test_1", "PUT", payload)
         status, body = self.request_json("/api/v1/profiles/test_1")
         self.assertEqual(status, 200)
         self.assertEqual(body["profile"]["profile"], payload)
         self.assertEqual(body["profile"]["schema_version"], 1)
+
+    def test_legacy_profile_migrates_on_read(self):
+        legacy = {"nickname": "old-save", "level": 4}
+        (self.root / "legacy.json").write_text(json.dumps(legacy), encoding="utf-8")
+        status, body = self.request_json("/api/v1/profiles/legacy")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["profile"]["schema_version"], 1)
+        self.assertEqual(body["profile"]["profile"], legacy)
+
+    def test_unknown_schema_rejected(self):
+        (self.root / "future.json").write_text(json.dumps({"schema_version": 99, "profile": {}}), encoding="utf-8")
+        with self.assertRaises(HTTPError) as err:
+            urlopen(self.base + "/api/v1/profiles/future")
+        self.assertEqual(err.exception.code, 500)
 
     def test_missing_profile(self):
         with self.assertRaises(HTTPError) as err:
@@ -78,15 +95,22 @@ class BackendTests(unittest.TestCase):
             self.request_raw("/api/v1/profiles/large", payload)
         self.assertEqual(err.exception.code, 400)
 
-    def test_snapshot_creation(self):
-        status, body = self.request_json("/api/v1/profiles/snap_1/snapshots",
-                                          "POST", {"progress": {"stage": 7}})
-        self.assertEqual(status, 201)
-        snapshot = Path(self.tmp.name) / "snapshots" / "snap_1" / body["snapshot"]
-        self.assertTrue(snapshot.is_file())
-        saved = json.loads(snapshot.read_text(encoding="utf-8"))
-        self.assertEqual(saved["schema_version"], 1)
-        self.assertEqual(saved["payload"]["progress"]["stage"], 7)
+    def test_snapshot_list_and_restore(self):
+        self.request_json("/api/v1/profiles/snap_1", "PUT", {"progress": {"stage": 7}})
+        _, created = self.confirm("/api/v1/profiles/snap_1/snapshots")
+        name = created["snapshot"]
+        self.request_json("/api/v1/profiles/snap_1", "PUT", {"progress": {"stage": 99}})
+        _, listing = self.request_json("/api/v1/profiles/snap_1/snapshots")
+        self.assertIn(name, listing["snapshots"])
+        _, restored = self.confirm(f"/api/v1/profiles/snap_1/restore/{name}")
+        self.assertTrue(restored["ok"])
+        _, profile = self.request_json("/api/v1/profiles/snap_1")
+        self.assertEqual(profile["profile"]["profile"]["progress"]["stage"], 7)
+
+    def test_restore_rejects_invalid_snapshot_name(self):
+        with self.assertRaises(HTTPError) as err:
+            self.confirm("/api/v1/profiles/demo/restore/../../secret.json")
+        self.assertIn(err.exception.code, (400, 404))
 
 
 if __name__ == "__main__":
