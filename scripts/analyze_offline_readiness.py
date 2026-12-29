@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a narrow index of game startup, auth, profile and save symbols."""
+"""Index only concrete startup/auth/profile method signatures from dump.cs."""
 import re
 from pathlib import Path
 
@@ -10,37 +10,22 @@ if not src.is_file():
     out.write_text("# Offline readiness audit\n\nNo IL2CPP dump.cs available.\n", encoding="utf-8")
     raise SystemExit(0)
 
+targets = {
+    "authentication": re.compile(r"\b(SignInGuest|SignInGoogle|SetToken|SetTokenAsync)\s*\("),
+    "network": re.compile(r"\b(NetworkCheck|GetIpAddress|RequestCoutryCode|RequestCoutryCodeByIP)\s*\("),
+    "profile_load": re.compile(r"\b(LoadUserInfo|LoadGold|LoadBeast|OnLoadFromServer)\s*\("),
+    "persistence": re.compile(r"\b(SaveAllData_Button|Button_SaveAlldata|SaveGuard|AutoSaveModeInit|SavePossible)\b"),
+    "server_validation": re.compile(r"\b(CheckValue|CheckRewardResult|PostLog|ValidateNow|ReportGoldInvariant)\s*\("),
+}
 decl = re.compile(
     r"^\s*(?:(?:public|private|internal|protected)\s+)?"
     r"(?:(?:abstract|sealed|static|partial|new)\s+)*"
     r"(?:class|struct|interface)\s+([A-Za-z_][\w.$<>]*)"
 )
-network = re.compile(
-    r"UnityWebRequest|HttpClient|WebRequest|WebSocket|Socket|"
-    r"FirebaseAuth|FirebaseUser|FirebaseApp|SignInGuest|SignInGoogle|SetToken|"
-    r"APIValidator|NetworkCheck|RealtimeNetwork|Disconnected_RealtimeNetwork|"
-    r"CheckRewardResult|CheckValue\(|PostLog\(|"
-    r"\b(login|authentication|heartbeat|retry)\b", re.I
-)
-profile = re.compile(
-    r"DatabaseManager|\bUserInfo\b|UserInfoLoad|LoadUserInfo|"
-    r"IsUserInfoLoaded|SaveAllData|SavePossible|SaveGuard|AutoSave|"
-    r"PlayerPrefs|persistentDataPath|File\.Write|File\.Read|"
-    r"JsonUtility|SerializeTo|Deserialize|"
-    r"GoldLedgerValidator|OnLoadFromServer|DropAmountValidator|"
-    r"CurrencyData|LoadGold\(", re.I
-)
-
 lines = src.read_text(encoding="utf-8", errors="replace").splitlines()
 records, current, namespace = [], None, ""
 def finish(rec):
-    if rec is None:
-        return
-    net = [x for x in rec["members"] if network.search(x)]
-    data = [x for x in rec["members"] if profile.search(x)]
-    if net or data:
-        rec["network"] = net
-        rec["profile"] = data
+    if rec and any(rec["matches"].values()):
         records.append(rec)
 
 for line in lines:
@@ -51,34 +36,29 @@ for line in lines:
     if m:
         finish(current)
         current = {"name": m.group(1), "namespace": namespace,
-                   "header": line.strip(), "members": []}
+                   "header": line.strip(), "matches": {k: [] for k in targets}}
         continue
-    if current and (network.search(line) or profile.search(line)):
-        current["members"].append(line.strip())
+    if current:
+        for category, pattern in targets.items():
+            if pattern.search(line) and ("(" in line or category == "persistence"):
+                current["matches"][category].append(line.strip())
 finish(current)
 
+counts = {k: sum(bool(r["matches"][k]) for r in records) for k in targets}
 with out.open("w", encoding="utf-8") as f:
     f.write("# Offline readiness audit\n\n")
-    f.write(
-        "Narrow static symbol index for authentication/network and profile/save paths. "
-        "Signatures are not method-body evidence and do not prove runtime call order. "
-        "Do not disable authentication, purchase checks, anti-cheat, or server-authoritative validation.\n\n"
-    )
-    f.write(f"- Relevant classes: **{len(records)}**\n")
-    f.write(f"- Classes with auth/network symbols: **{sum(bool(r['network']) for r in records)}**\n")
-    f.write(f"- Classes with profile/save symbols: **{sum(bool(r['profile']) for r in records)}**\n")
-    f.write("- Generic Unity lifecycle methods, serialized fields, and generic Load/Save names are excluded.\n")
-    f.write("- Runtime confirmation still requires a backed-up legitimate profile and non-sensitive device logs.\n\n")
+    f.write("Focused static method-signature index. This is not method-body analysis and does not establish runtime call order or offline compatibility.\n\n")
+    f.write(f"- Classes with exact target signatures: **{len(records)}**\n")
+    for category, count in counts.items():
+        f.write(f"- Classes with {category.replace('_', ' ')} evidence: **{count}**\n")
+    f.write("\nGeneric Unity lifecycle methods, arbitrary serialized fields, and generic Load/Save names are excluded.\n")
+    f.write("Authentication, purchase checks, anti-cheat, and server-authoritative currency/reward validation must not be bypassed.\n\n")
     for rec in records:
         f.write(f"## {rec['namespace']}.{rec['name']}\n\n{rec['header']}\n\n")
-        if rec["network"]:
-            f.write("**Network/auth symbols**\n")
-            for x in rec["network"][:50]:
-                f.write(f"- {x[:400]}\n")
-            f.write("\n")
-        if rec["profile"]:
-            f.write("**Profile/save symbols**\n")
-            for x in rec["profile"][:50]:
-                f.write(f"- {x[:400]}\n")
-            f.write("\n")
-print(f"Wrote {out}; relevant classes: {len(records)}")
+        for category, matches in rec["matches"].items():
+            if matches:
+                f.write(f"**{category.replace('_', ' ').title()} signatures**\n")
+                for item in matches[:30]:
+                    f.write(f"- {item[:400]}\n")
+                f.write("\n")
+print(f"Wrote {out}; classes with exact target signatures: {len(records)}")
