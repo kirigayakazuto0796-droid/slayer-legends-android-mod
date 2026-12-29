@@ -118,6 +118,22 @@ class BackendTests(unittest.TestCase):
         _, profile = self.request_json("/api/v1/profiles/snap_1")
         self.assertEqual(profile["profile"]["profile"]["progress"]["stage"], 7)
 
+    def test_snapshot_requires_explicit_confirmation(self):
+        self.request_json("/api/v1/profiles/confirm_1", "PUT", {"value": 1})
+        with self.assertRaises(HTTPError) as err:
+            self.request_json("/api/v1/profiles/confirm_1/snapshots", "POST", {"confirm": False})
+        self.assertEqual(err.exception.code, 400)
+
+    def test_restore_requires_explicit_confirmation(self):
+        self.request_json("/api/v1/profiles/confirm_2", "PUT", {"value": 1})
+        _, created = self.confirm("/api/v1/profiles/confirm_2/snapshots")
+        with self.assertRaises(HTTPError) as err:
+            self.request_json(
+                f"/api/v1/profiles/confirm_2/restore/{created['snapshot']}",
+                "POST", {"confirm": False},
+            )
+        self.assertEqual(err.exception.code, 400)
+
     def test_restore_rejects_invalid_snapshot_name(self):
         with self.assertRaises(HTTPError) as err:
             self.confirm("/api/v1/profiles/demo/restore/../../secret.json")
