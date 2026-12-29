@@ -98,7 +98,7 @@ def make_handler(data_dir: Path):
                 return self.send_json(400, {"error": str(exc)})
             # Store an opaque local profile; do not synthesize game currency,
             # purchases, rewards, authentication, or server-authoritative state.
-            envelope = {"updated_at": utc_now(), "profile": profile}
+            envelope = {"schema_version": 1, "updated_at": utc_now(), "profile": profile}
             with lock:
                 temp = target.with_suffix(".json.tmp")
                 temp.write_text(json.dumps(envelope, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -120,8 +120,10 @@ def make_handler(data_dir: Path):
             snapshots.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             snapshot = snapshots / f"{stamp}.json"
-            snapshot.write_text(json.dumps({"created_at": utc_now(), "payload": payload},
-                                           ensure_ascii=False, indent=2), encoding="utf-8")
+            temp_snapshot = snapshot.with_suffix(".json.tmp")
+            temp_snapshot.write_text(json.dumps({"schema_version": 1, "created_at": utc_now(), "payload": payload},
+                                                ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temp_snapshot, snapshot)
             return self.send_json(201, {"ok": True, "snapshot": snapshot.name})
 
     return Handler
