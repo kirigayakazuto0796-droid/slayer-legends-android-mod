@@ -390,6 +390,7 @@ jobs:
           name: slayer-legends-reports
           path: |
             output/il2cpp-dump/NATIVE-DISASSEMBLY.md
+            output/il2cpp-dump/NATIVE-CALLGRAPH.md
             output/il2cpp-dump/GAMEPLAY-INDEX.md
             output/il2cpp-dump/IL2CPP-STATUS.txt
             output/il2cpp-dump/metadata-version.txt
