@@ -400,6 +400,12 @@ jobs:
         run: |
           python3 scripts/analyze_resources.py
 
+      - name: Build offline readiness audit
+        if: always()
+        shell: bash
+        run: |
+          python3 scripts/analyze_offline_readiness.py
+
       - name: Package analysis results
         if: always()
         run: |
@@ -429,6 +435,7 @@ jobs:
             output/il2cpp-dump/DAMAGE-PIPELINE.md
             output/il2cpp-dump/INDIRECT-CALLS.md
             output/il2cpp-dump/RESOURCE-AUDIT.md
+            output/il2cpp-dump/OFFLINE-READINESS.md
             output/il2cpp-dump/GAMEPLAY-INDEX.md
             output/il2cpp-dump/IL2CPP-STATUS.txt
             output/il2cpp-dump/metadata-version.txt
